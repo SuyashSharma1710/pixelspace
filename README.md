@@ -5,7 +5,7 @@
   <p><strong>Blazing‑fast, privacy‑first local batch image optimizer and resizer built for professionals.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v1.2.0-06b6d4?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v1.3.0-06b6d4?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/Electron-191970?style=for-the-badge&logo=Electron&logoColor=white" alt="Electron" />
     <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React" />
     <img src="https://img.shields.io/badge/Node.js-43853D?style=for-the-badge&logo=node.js&logoColor=white" alt="NodeJS" />
@@ -26,10 +26,12 @@ PixelSpace is a premium desktop tool engineered to process thousands of images a
 
 ### 🚀 Core Engineering Wins
 
-- **Native C++ Processing** – Powered by [`sharp`](https://sharp.pixelplumbing.com/) (libvips) with intelligent CPU‑thread throttling. Crush folders of high‑resolution JPEGs/PNGs into modern WebP/AVIF while keeping your system responsive.
-- **Deep Folder Traversal** – Bypass native browser drag‑and‑drop limitations. Process thousands of images from nested directories with a single selection—no manual file picking required.
-- **Dual‑Mode Architecture** – Switch between **Batch Compress** (optimize for size/format) and **Exact Pixel Resizing** (anti‑blur logic, aspect‑ratio preservation) with a single click.
+- **Native C++ Parallel Processing** – Powered by [`sharp`](https://sharp.pixelplumbing.com/) (libvips) with a concurrency-controlled worker pool. Crush batches of high-resolution images into modern WebP/AVIF across CPU cores while keeping system memory strictly bounded.
+- **Universal Apple HEIC/HEIF Ingestion** – Native and pure-decoding support for iPhone and modern smartphone formats (`.heic`, `.heif`, `.hif`, `.heics`), effortlessly converting them to standard WebP, AVIF, JPEG, or PNG.
+- **Fast Single-Layer Folder Ingestion** – Select or drop entire folders to instantly batch-process all supported images directly inside, eliminating repetitive manual file selection.
+- **Dual‑Mode Architecture** – Switch between **Batch Compress** (optimize for size/format) and **Exact Pixel Resizing** (anti‑blur logic, aspect‑ratio preservation, scaling presets) with a single click.
 - **Cinematic UI with Hardware‑Accelerated Transitions** – Dark/Light mode cross‑fades powered by the View Transitions API. A polished, professional interface that feels as fast as the engine behind it.
+- **Live Previews & Rich Metrics** – Side-by-side quality comparison modal, live progress tracking with cancellation support, and comprehensive savings metrics showing exact megabytes reduced.
 - **Background Auto‑Updater** – Seamless updates delivered via `electron‑updater` and GitHub Releases. Stay on the latest version without interrupting your workflow.
 - **Zero‑Leak Memory Management** – Internal caching disabled to prevent memory ballooning during massive batch operations. Process thousands of files without slowdowns.
 - **100% Local & Private** – Your images never leave your computer. No internet required, no data sent to third‑party servers.

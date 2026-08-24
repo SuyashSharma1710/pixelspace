@@ -1,7 +1,23 @@
 import { useState } from 'react'
 import PropTypes from 'prop-types'
 
-const VALID_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'tif', 'tiff'])
+const VALID_EXTENSIONS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'avif',
+  'heic',
+  'heif',
+  'hif',
+  'heics',
+  'heifs',
+  'tif',
+  'tiff',
+  'gif',
+  'svg',
+  'bmp'
+])
 
 function isValidImage(filename) {
   if (!filename || filename.startsWith('.')) return false
@@ -47,7 +63,7 @@ function FileDropZone({ onPathsAdded, onBrowse, disabled }) {
     } else {
       alert(
         'No supported images found in the dropped items.\n' +
-          'Supported formats: JPG, PNG, WebP, AVIF, TIFF.\n\n' +
+          'Supported formats: JPG, PNG, WebP, AVIF, HEIC, HEIF, TIFF, GIF, SVG, BMP.\n\n' +
           'To process a whole folder, switch to "Select Folder" mode.'
       )
     }
@@ -61,7 +77,7 @@ function FileDropZone({ onPathsAdded, onBrowse, disabled }) {
       onDrop={handleDrop}
     >
       <p className="drop-zone-title">Drag and drop images here</p>
-      <p className="drop-zone-subtitle">Supports JPG, PNG, WebP, AVIF, and TIFF files.</p>
+      <p className="drop-zone-subtitle">Supports JPG, PNG, WebP, AVIF, HEIC/HEIF, TIFF, and GIF.</p>
       <button type="button" className="button" onClick={onBrowse} disabled={disabled}>
         Browse Files
       </button>

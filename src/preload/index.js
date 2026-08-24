@@ -6,6 +6,9 @@ const api = {
   selectOutputFolder: () => ipcRenderer.invoke('optimizer:select-output-folder'),
   openPath: (targetPath) => ipcRenderer.invoke('optimizer:open-path', targetPath),
   optimizeImages: (payload) => ipcRenderer.invoke('optimizer:optimize-images', payload),
+  cancelOptimization: () => ipcRenderer.invoke('optimizer:cancel'),
+  getPreview: (payload) => ipcRenderer.invoke('optimizer:get-preview', payload),
+  getVersions: () => ipcRenderer.invoke('optimizer:get-versions'),
 
   onProgress: (callback) => {
     ipcRenderer.on('optimizer:progress', (_, data) => callback(data))
@@ -19,12 +22,11 @@ const api = {
   restartApp: () => ipcRenderer.invoke('restart_app'),
   openReleasesPage: () => ipcRenderer.invoke('open_releases_page'),
 
-  // THE FIX: Use Electron's native webUtils to securely extract the hidden OS path
+  // Use Electron's native webUtils to securely extract hidden OS path
   getFilePath: (file) => {
     if (typeof webUtils !== 'undefined' && webUtils.getPathForFile) {
       return webUtils.getPathForFile(file)
     }
-    // Fallback for older versions
     return file.path
   }
 }

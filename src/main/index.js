@@ -1,23 +1,50 @@
 import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { join, parse, resolve, extname } from 'path'
-import { access, mkdir, readdir, stat } from 'fs/promises'
+import { access, mkdir, readdir, stat, readFile } from 'fs/promises'
 import sharp from 'sharp'
+import decodeHeic from 'heic-decode'
 import icon from '../../resources/icon.png?asset'
 import os from 'os'
 
-// --- PERFORMANCE OPTIMIZATIONS ---
-sharp.cache(false)
+// --- PERFORMANCE & MEMORY OPTIMIZATIONS ---
+sharp.cache(false) // Zero-leak memory management during large batches
 const totalCores = os.cpus().length
-sharp.concurrency(Math.max(1, Math.floor(totalCores / 2)))
+const CONCURRENCY_LIMIT = Math.max(1, Math.min(4, Math.floor(totalCores / 2)))
+sharp.concurrency(CONCURRENCY_LIMIT)
 
-const INPUT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif', '.tif', '.tiff'])
+const HEIC_EXTENSIONS = new Set(['.heic', '.heif', '.hif', '.heics', '.heifs'])
+const INPUT_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.avif',
+  '.tif',
+  '.tiff',
+  '.heic',
+  '.heif',
+  '.hif',
+  '.heics',
+  '.heifs',
+  '.gif',
+  '.svg',
+  '.bmp'
+])
 const OUTPUT_FORMATS = new Set(['jpeg', 'png', 'webp', 'avif', 'tiff'])
 const FORMAT_ALIASES = {
   jpg: 'jpeg',
   tif: 'tiff',
+  heic: 'jpeg',
+  heif: 'jpeg',
+  hif: 'jpeg',
+  heics: 'jpeg',
+  heifs: 'jpeg',
+  svg: 'png',
   original: 'original'
 }
+
+let isOptimizationCancelled = false
 
 function normalizeInputPaths(inputPaths) {
   if (!Array.isArray(inputPaths)) return []
@@ -34,6 +61,52 @@ function toOutputExtension(format) {
   if (format === 'jpeg') return 'jpg'
   if (format === 'tiff') return 'tif'
   return format
+}
+
+async function decodeHeicToSharp(inputBuffer) {
+  const { width, height, data } = await decodeHeic({ buffer: inputBuffer })
+  return {
+    width,
+    height,
+    pipeline: sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), {
+      raw: { width, height, channels: 4 }
+    })
+  }
+}
+
+async function createImagePipeline(sourcePath) {
+  const ext = extname(sourcePath).toLowerCase()
+  if (HEIC_EXTENSIONS.has(ext)) {
+    const inputBuffer = await readFile(sourcePath)
+    const decoded = await decodeHeicToSharp(inputBuffer)
+    return decoded.pipeline
+  }
+
+  try {
+    return sharp(sourcePath, { failOn: 'none' }).rotate()
+  } catch {
+    // If it's a misnamed HEIC file
+    const inputBuffer = await readFile(sourcePath)
+    const decoded = await decodeHeicToSharp(inputBuffer)
+    return decoded.pipeline
+  }
+}
+
+async function getImageMetadata(sourcePath) {
+  const ext = extname(sourcePath).toLowerCase()
+  if (HEIC_EXTENSIONS.has(ext)) {
+    const inputBuffer = await readFile(sourcePath)
+    const { width, height } = await decodeHeic({ buffer: inputBuffer })
+    return { width, height, format: 'heic' }
+  }
+
+  try {
+    return await sharp(sourcePath, { failOn: 'none' }).metadata()
+  } catch {
+    const inputBuffer = await readFile(sourcePath)
+    const { width, height } = await decodeHeic({ buffer: inputBuffer })
+    return { width, height, format: 'heic' }
+  }
 }
 
 function sanitizeOptions(options) {
@@ -55,14 +128,35 @@ function sanitizeOptions(options) {
   const parsedHeight = Number.parseInt(options?.height, 10)
   const height = Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : null
 
-  return { quality, format: outputFormat, outputDir, width, height }
+  const validFits = new Set(['inside', 'cover', 'fill', 'contain'])
+  const fit = validFits.has(options?.fit) ? options.fit : 'inside'
+
+  const parsedScale = Number.parseInt(options?.scalePercent, 10)
+  const scalePercent = Number.isFinite(parsedScale) && parsedScale > 0 ? parsedScale : null
+
+  const preserveMetadata = Boolean(options?.preserveMetadata)
+  const lossless = Boolean(options?.lossless)
+
+  return {
+    quality,
+    format: outputFormat,
+    outputDir,
+    width,
+    height,
+    fit,
+    scalePercent,
+    preserveMetadata,
+    lossless
+  }
 }
 
 function resolveOutputFormat(sourcePath, requestedFormat) {
   if (requestedFormat && requestedFormat !== 'original') return requestedFormat
   const sourceExtension = extname(sourcePath).toLowerCase().replace('.', '')
   const format = FORMAT_ALIASES[sourceExtension] ?? sourceExtension
-  return OUTPUT_FORMATS.has(format) ? format : null
+  if (OUTPUT_FORMATS.has(format)) return format
+  if (HEIC_EXTENSIONS.has(extname(sourcePath).toLowerCase())) return 'jpeg'
+  return 'jpeg'
 }
 
 function getOutputDirectory(sourcePath, selectedOutputDir) {
@@ -89,19 +183,30 @@ async function getUniqueOutputPath(directory, baseName, extension) {
   }
 }
 
-function applyOutputFormat(pipeline, format, quality) {
-  if (format === 'jpeg') return pipeline.jpeg({ quality, mozjpeg: true })
-  if (format === 'png') {
-    const compressionLevel = Math.round(((100 - quality) / 100) * 9)
-    return pipeline.png({ compressionLevel, progressive: true })
+function applyOutputFormat(pipeline, format, quality, lossless = false) {
+  if (format === 'jpeg') {
+    return pipeline.jpeg({ quality, mozjpeg: true })
   }
-  if (format === 'webp') return pipeline.webp({ quality, effort: 5 })
-  if (format === 'avif') return pipeline.avif({ quality, effort: 4 })
-  if (format === 'tiff') return pipeline.tiff({ quality, compression: 'jpeg' })
+  if (format === 'png') {
+    if (lossless) {
+      return pipeline.png({ compressionLevel: 9, progressive: true })
+    }
+    const compressionLevel = Math.round(((100 - quality) / 100) * 9)
+    return pipeline.png({ compressionLevel, quality, progressive: true })
+  }
+  if (format === 'webp') {
+    return pipeline.webp({ quality, lossless: Boolean(lossless), effort: 4 })
+  }
+  if (format === 'avif') {
+    return pipeline.avif({ quality, lossless: Boolean(lossless), effort: 4 })
+  }
+  if (format === 'tiff') {
+    return pipeline.tiff({ quality, compression: 'jpeg' })
+  }
   throw new Error(`Unsupported output format: ${format}`)
 }
 
-// THE FIX: Flat 1-Layer Directory Reading
+// Single-Layer (1-Layer Flat) Directory Reading
 async function collectImageInputs(inputPaths) {
   const discovered = new Set()
   const images = []
@@ -155,17 +260,34 @@ async function optimizeImage(sourcePath, options) {
   await mkdir(outputDirectory, { recursive: true })
   const outputPath = await getUniqueOutputPath(outputDirectory, sourceName, outputExtension)
 
-  let pipeline = sharp(sourcePath, { failOn: 'none' }).rotate()
+  let pipeline = await createImagePipeline(sourcePath)
 
-  if (options.width || options.height) {
-    const bothProvided = options.width && options.height
+  if (options.scalePercent) {
+    const meta = await getImageMetadata(sourcePath)
+    if (meta.width && meta.height) {
+      const targetW = Math.max(1, Math.round(meta.width * (options.scalePercent / 100)))
+      const targetH = Math.max(1, Math.round(meta.height * (options.scalePercent / 100)))
+      pipeline = pipeline.resize(targetW, targetH, {
+        fit: options.fit || 'inside',
+        withoutEnlargement: true
+      })
+    }
+  } else if (options.width || options.height) {
     pipeline = pipeline.resize(options.width, options.height, {
-      fit: bothProvided ? 'fill' : 'inside',
+      fit: options.fit || (options.width && options.height ? 'fill' : 'inside'),
       withoutEnlargement: true
     })
   }
 
-  pipeline = applyOutputFormat(pipeline, outputFormat, options.quality)
+  if (options.preserveMetadata && !HEIC_EXTENSIONS.has(extname(sourcePath).toLowerCase())) {
+    try {
+      pipeline = pipeline.withMetadata()
+    } catch {
+      // ignore
+    }
+  }
+
+  pipeline = applyOutputFormat(pipeline, outputFormat, options.quality, options.lossless)
   await pipeline.toFile(outputPath)
 
   const optimizedStats = await stat(outputPath)
@@ -190,21 +312,19 @@ let mainWindow = null
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1180,
-    height: 820,
+    height: 860,
     show: false,
-    autoHideMenuBar: true, // Hides it but doesn't remove it entirely
+    autoHideMenuBar: true,
     icon: icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
-      devTools: false // 🚨 HARD LOCK: This disables DevTools at the engine level
+      devTools: false
     }
   })
 
-  // 1. Remove the menu bar completely (Professional look + Security)
   mainWindow.removeMenu()
 
-  // 2. Prevent keyboard shortcuts (F12, Ctrl+Shift+I, etc.)
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const isDevToolsKey =
       (input.control && input.shift && input.key.toLowerCase() === 'i') ||
@@ -216,7 +336,6 @@ function createWindow() {
     }
   })
 
-  // 3. Emergency Close if DevTools somehow opens
   mainWindow.webContents.on('devtools-opened', () => {
     mainWindow.webContents.closeDevTools()
   })
@@ -243,7 +362,26 @@ app.whenReady().then(() => {
       title: 'Select image files',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'avif', 'tif', 'tiff'] }
+        {
+          name: 'Images',
+          extensions: [
+            'jpg',
+            'jpeg',
+            'png',
+            'webp',
+            'avif',
+            'heic',
+            'heif',
+            'hif',
+            'heics',
+            'heifs',
+            'tif',
+            'tiff',
+            'gif',
+            'svg',
+            'bmp'
+          ]
+        }
       ]
     })
     if (selected.canceled) return []
@@ -276,51 +414,189 @@ app.whenReady().then(() => {
     return openError.length === 0
   })
 
+  ipcMain.handle('optimizer:cancel', () => {
+    isOptimizationCancelled = true
+    return true
+  })
+
+  ipcMain.handle('optimizer:get-versions', () => {
+    return {
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      sharp: sharp.versions?.vips || 'libvips'
+    }
+  })
+
+  ipcMain.handle('optimizer:get-preview', async (_event, payload = {}) => {
+    const { sourcePath, options = {} } = payload
+    if (!sourcePath || !(await pathExists(sourcePath))) {
+      throw new Error('File not found')
+    }
+
+    const sourceStats = await stat(sourcePath)
+    const sanitized = sanitizeOptions(options)
+    const outputFormat = resolveOutputFormat(sourcePath, sanitized.format) || 'jpeg'
+
+    const metadata = await getImageMetadata(sourcePath)
+
+    // Fast original thumbnail
+    let origThumbPipeline = await createImagePipeline(sourcePath)
+    const origThumbBuffer = await origThumbPipeline
+      .resize(600, 600, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer()
+
+    const originalDataUrl = `data:image/jpeg;base64,${origThumbBuffer.toString('base64')}`
+
+    // Preview pipeline simulation
+    let previewPipeline = await createImagePipeline(sourcePath)
+
+    if (sanitized.scalePercent) {
+      if (metadata.width && metadata.height) {
+        const targetW = Math.max(1, Math.round(metadata.width * (sanitized.scalePercent / 100)))
+        const targetH = Math.max(1, Math.round(metadata.height * (sanitized.scalePercent / 100)))
+        previewPipeline = previewPipeline.resize(targetW, targetH, {
+          fit: sanitized.fit || 'inside',
+          withoutEnlargement: true
+        })
+      }
+    } else if (sanitized.width || sanitized.height) {
+      previewPipeline = previewPipeline.resize(sanitized.width, sanitized.height, {
+        fit: sanitized.fit || (sanitized.width && sanitized.height ? 'fill' : 'inside'),
+        withoutEnlargement: true
+      })
+    }
+
+    if (sanitized.preserveMetadata && !HEIC_EXTENSIONS.has(extname(sourcePath).toLowerCase())) {
+      try {
+        previewPipeline = previewPipeline.withMetadata()
+      } catch {
+        // ignore
+      }
+    }
+
+    previewPipeline = applyOutputFormat(
+      previewPipeline,
+      outputFormat,
+      sanitized.quality,
+      sanitized.lossless
+    )
+    const compressedBuffer = await previewPipeline.toBuffer()
+
+    const compressedThumbBuffer = await sharp(compressedBuffer, { failOn: 'none' })
+      .resize(600, 600, { fit: 'inside', withoutEnlargement: true })
+      .toFormat(outputFormat === 'original' ? 'jpeg' : outputFormat)
+      .toBuffer()
+
+    const mime =
+      outputFormat === 'webp'
+        ? 'image/webp'
+        : outputFormat === 'avif'
+          ? 'image/avif'
+          : outputFormat === 'png'
+            ? 'image/png'
+            : 'image/jpeg'
+
+    const previewDataUrl = `data:${mime};base64,${compressedThumbBuffer.toString('base64')}`
+    const savedBytes = sourceStats.size - compressedBuffer.length
+    const savingsPercent =
+      sourceStats.size > 0 ? Number(((savedBytes / sourceStats.size) * 100).toFixed(2)) : 0
+
+    return {
+      original: {
+        dataUrl: originalDataUrl,
+        width: metadata.width,
+        height: metadata.height,
+        size: sourceStats.size,
+        format: metadata.format || 'heic'
+      },
+      preview: {
+        dataUrl: previewDataUrl,
+        size: compressedBuffer.length,
+        format: toOutputExtension(outputFormat),
+        savingsPercent,
+        savedBytes
+      }
+    }
+  })
+
   ipcMain.handle('optimizer:optimize-images', async (_event, payload = {}) => {
+    isOptimizationCancelled = false
     const options = sanitizeOptions(payload.options)
     const inputPaths = normalizeInputPaths(payload.inputPaths)
     const imagePaths = await collectImageInputs(inputPaths)
     const results = []
 
-    // THE PROGRESS BAR FIX: Using standard for-loop to send live pings
-    for (let i = 0; i < imagePaths.length; i++) {
-      const imagePath = imagePaths[i]
-      try {
-        const optimized = await optimizeImage(imagePath, options)
-        results.push(optimized)
-      } catch (error) {
-        results.push({
-          status: 'error',
-          inputPath: imagePath,
-          message: error instanceof Error ? error.message : 'Unknown processing error'
+    if (imagePaths.length === 0) {
+      return {
+        total: 0,
+        successCount: 0,
+        failureCount: 0,
+        results: [],
+        outputDirectory: '',
+        cancelled: false
+      }
+    }
+
+    // Parallel Worker Pool with Bounded Concurrency to prevent memory spikes
+    const concurrency = Math.max(1, Math.min(CONCURRENCY_LIMIT, imagePaths.length))
+    let currentIndex = 0
+    let completedCount = 0
+
+    async function processWorker() {
+      while (currentIndex < imagePaths.length) {
+        if (isOptimizationCancelled) break
+
+        const index = currentIndex++
+        const imagePath = imagePaths[index]
+
+        try {
+          const optimized = await optimizeImage(imagePath, options)
+          results.push(optimized)
+        } catch (error) {
+          results.push({
+            status: 'error',
+            inputPath: imagePath,
+            message: error instanceof Error ? error.message : 'Unknown processing error'
+          })
+        }
+
+        completedCount++
+        _event.sender.send('optimizer:progress', {
+          current: completedCount,
+          total: imagePaths.length,
+          cancelled: isOptimizationCancelled
         })
       }
-
-      // Send the live progress ping back to React
-      _event.sender.send('optimizer:progress', {
-        current: i + 1,
-        total: imagePaths.length
-      })
     }
+
+    const workers = Array.from({ length: concurrency }, () => processWorker())
+    await Promise.all(workers)
 
     const successCount = results.filter((result) => result.status === 'success').length
     const failureCount = results.length - successCount
 
-    // Determine the actual output directory that was used so the frontend can open it
     const firstSuccess = results.find((r) => r.status === 'success')
     const outputDirectory = firstSuccess
       ? parse(firstSuccess.outputPath).dir
       : options.outputDir || ''
 
-    return { total: results.length, successCount, failureCount, results, outputDirectory }
+    return {
+      total: results.length,
+      successCount,
+      failureCount,
+      results,
+      outputDirectory,
+      cancelled: isOptimizationCancelled
+    }
   })
 
   createWindow()
 
   // --- AUTO UPDATER ---
-  // Only check for updates in production — not during dev
   if (!process.env['ELECTRON_RENDERER_URL']) {
-    autoUpdater.autoDownload = false // Don't download silently — wait for user confirmation
+    autoUpdater.autoDownload = false
     autoUpdater.checkForUpdates()
   }
 
