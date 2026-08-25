@@ -14,6 +14,24 @@ import logoImg from './assets/icon.png'
 import logomoon from './assets/moon.svg'
 import logosun from './assets/sun.svg'
 
+const IMAGE_EXTENSIONS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'avif',
+  'heic',
+  'heif',
+  'hif',
+  'heics',
+  'heifs',
+  'tif',
+  'tiff',
+  'gif',
+  'svg',
+  'bmp'
+])
+
 function App() {
   const { theme, toggleTheme } = useTheme()
   const { accelMode, setAccelMode, gpuInfo } = useHardwareAcceleration()
@@ -266,12 +284,14 @@ function App() {
                       <ul className="file-list" aria-label="Selected image files list">
                         {inputPaths.map((path, index) => {
                           const baseName = path.split(/[/\\]/).pop()
+                          const ext = baseName.includes('.')
+                            ? baseName.split('.').pop().toLowerCase()
+                            : ''
+                          const isFolder = inputMode === 'folder' || !IMAGE_EXTENSIONS.has(ext)
                           return (
                             <li key={index} className="file-list-item">
                               <span className="file-icon" aria-hidden="true">
-                                {inputMode === 'folder' && index === 0 && !path.includes('.')
-                                  ? '📂'
-                                  : '🖼️'}
+                                {isFolder ? '📂' : '🖼️'}
                               </span>
                               <div className="file-info-group">
                                 <span className="file-name-text">{baseName}</span>
@@ -280,16 +300,18 @@ function App() {
                                 </span>
                               </div>
                               <div className="item-actions">
-                                <button
-                                  type="button"
-                                  className="item-btn preview"
-                                  onClick={() => setPreviewPath(path)}
-                                  title="Preview compression quality"
-                                  disabled={isProcessing}
-                                  aria-label={`Preview quality check for ${baseName}`}
-                                >
-                                  👁️ Preview
-                                </button>
+                                {!isFolder && (
+                                  <button
+                                    type="button"
+                                    className="item-btn preview"
+                                    onClick={() => setPreviewPath(path)}
+                                    title="Preview compression quality"
+                                    disabled={isProcessing}
+                                    aria-label={`Preview quality check for ${baseName}`}
+                                  >
+                                    👁️ Preview
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="item-btn remove"

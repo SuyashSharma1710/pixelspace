@@ -5,7 +5,7 @@
   <p><strong>Blazing‑fast, hardware-accelerated local batch image optimizer and resizer built for professionals.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v1.8.0-06b6d4?style=for-the-badge" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v1.8.6-06b6d4?style=for-the-badge" alt="Version" />
     <img src="https://img.shields.io/badge/Electron-191970?style=for-the-badge&logo=Electron&logoColor=white" alt="Electron" />
     <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React" />
     <img src="https://img.shields.io/badge/WebGPU%20%2F%20WebGL2-E10098?style=for-the-badge&logo=webgl&logoColor=white" alt="GPU" />

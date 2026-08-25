@@ -552,6 +552,9 @@ app.whenReady().then(() => {
     }
 
     const sourceStats = await stat(sourcePath)
+    if (sourceStats.isDirectory()) {
+      throw new Error('Cannot generate preview for a folder')
+    }
     const sanitized = sanitizeOptions(options)
     const outputFormat = resolveOutputFormat(sourcePath, sanitized.format) || 'jpeg'
 

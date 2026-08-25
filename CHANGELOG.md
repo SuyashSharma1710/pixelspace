@@ -4,6 +4,19 @@ All notable changes to **PixelSpace** are documented in this file.
 
 ---
 
+## [1.8.6] - 2026-08-25
+
+### ⚡ Fixes & UI Enhancements
+
+- **📁 Contextual Folder Preview Controls**:
+  - Automatically hidden the `👁️ Preview` action button when the input item is a folder, with visual folder icon differentiation (`📂`) and main-process directory validation.
+- **📐 Button Layout & Height Normalization**:
+  - Corrected the height, padding, and vertical baseline on the `Cancel` button during active batch processing to match the `Optimizing...` button seamlessly (`align-items: stretch`).
+- **🏷️ Filter Tab Typography Polish**:
+  - Added `white-space: nowrap` and `flex-shrink: 0` to result filter tabs to prevent awkward line breaks in `Success (1)` and count badges.
+
+---
+
 ## [1.8.0] - 2026-08-25
 
 ### ⚡ Highlights & Major Features
