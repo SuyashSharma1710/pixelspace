@@ -55,6 +55,15 @@ function ResultsTable({ results, onClear }) {
       <div className="panel-head">
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-xs)' }}>
           <h2>Optimization Results</h2>
+          {results.results?.some((r) => r.engine === 'gpu') ? (
+            <span className="badge success" title="Resizing and pre-processing accelerated via GPU">
+              ⚡ GPU Accelerated
+            </span>
+          ) : (
+            <span className="badge neutral" title="Processed via Multi-Core CPU libvips engine">
+              💻 Multi-Core CPU
+            </span>
+          )}
           {results.cancelled && <span className="badge warning">Cancelled Early</span>}
         </div>
         <div style={{ display: 'flex', gap: 'var(--space-xs)' }}>
@@ -190,7 +199,10 @@ function ResultsTable({ results, onClear }) {
                       <span className="file-icon">🖼️</span>
                       <div>
                         <div className="filename-text">{fileName}</div>
-                        <div className="format-tag">{item.outputFormat.toUpperCase()}</div>
+                        <div className="format-tag">
+                          {item.outputFormat.toUpperCase()}
+                          {item.engine === 'gpu' && ' • ⚡ GPU'}
+                        </div>
                       </div>
                     </div>
                   </td>

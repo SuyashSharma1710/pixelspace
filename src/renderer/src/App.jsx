@@ -1,34 +1,52 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import FileDropZone from './components/FileDropZone'
 import FolderDropZone from './components/FolderDropZone'
 import ErrorBoundary from './components/ErrorBoundary'
 import PreviewModal from './components/PreviewModal'
 import ResultsTable from './components/ResultsTable'
+import Versions from './components/Versions'
+import { useTheme } from './hooks/useTheme'
+import { useHardwareAcceleration } from './hooks/useHardwareAcceleration'
+import { useAutoUpdater } from './hooks/useAutoUpdater'
+import { useImageBatch } from './hooks/useImageBatch'
+import { useOptimizer } from './hooks/useOptimizer'
 import logoImg from './assets/icon.png'
 import logomoon from './assets/moon.svg'
 import logosun from './assets/sun.svg'
 
 function App() {
-  // 1. Theme State with LocalStorage Persistence
-  const [theme, setTheme] = useState(() => {
-    try {
-      const saved = localStorage.getItem('pixelspace_theme')
-      if (saved === 'light' || saved === 'dark') return saved
-      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-        ? 'dark'
-        : 'light'
-    } catch {
-      return 'light'
-    }
-  })
+  const { theme, toggleTheme } = useTheme()
+  const { accelMode, setAccelMode, gpuInfo } = useHardwareAcceleration()
+  const {
+    updateAvailable,
+    updateVersion,
+    updateDownloading,
+    updateReady,
+    updateDismissed,
+    setUpdateDismissed,
+    startDownload,
+    restartApp,
+    openReleases
+  } = useAutoUpdater()
+
+  const {
+    inputPaths,
+    inputMode,
+    outputDir,
+    setOutputDir,
+    handlePathsAdded,
+    handleRemoveItem,
+    handleClear,
+    handleBrowseInputs,
+    handleBrowseFolderInput,
+    handleSelectOutputFolder,
+    handleSwitchMode
+  } = useImageBatch()
 
   // Navigation State
   const [activeTab, setActiveTab] = useState('compress') // 'compress' | 'resize'
 
   // Image Processing Options
-  const [inputPaths, setInputPaths] = useState([])
-  const [inputMode, setInputMode] = useState('files') // 'files' | 'folder'
-  const [outputDir, setOutputDir] = useState('')
   const [format, setFormat] = useState('webp')
   const [quality, setQuality] = useState(80)
   const [lossless, setLossless] = useState(false)
@@ -41,101 +59,8 @@ function App() {
   const [scalePercent, setScalePercent] = useState('')
   const [enableResizeInCompress, setEnableResizeInCompress] = useState(false)
 
-  // Execution & Progress State
-  const [isProcessing, setIsProcessing] = useState(false)
-  const [isCancelling, setIsCancelling] = useState(false)
-  const [results, setResults] = useState(null)
-  const [progress, setProgress] = useState(null) // { current, total, cancelled }
-
   // Preview Modal Target
   const [previewPath, setPreviewPath] = useState(null)
-
-  // Auto-updater State
-  const [updateAvailable, setUpdateAvailable] = useState(false)
-  const [updateVersion, setUpdateVersion] = useState('')
-  const [updateDownloading, setUpdateDownloading] = useState(false)
-  const [updateReady, setUpdateReady] = useState(false)
-  const [updateDismissed, setUpdateDismissed] = useState(false)
-
-  // Wire up progress listener
-  useEffect(() => {
-    window.electronAPI.onProgress((data) => setProgress(data))
-    return () => window.electronAPI.removeProgressListener()
-  }, [])
-
-  // Wire up auto-updater listeners
-  useEffect(() => {
-    window.electronAPI.onUpdateAvailable((info) => {
-      setUpdateAvailable(true)
-      if (info?.version) setUpdateVersion(info.version)
-    })
-    window.electronAPI.onUpdateDownloaded(() => {
-      setUpdateDownloading(false)
-      setUpdateReady(true)
-    })
-  }, [])
-
-  // Apply theme to document element and persist
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-    try {
-      localStorage.setItem('pixelspace_theme', theme)
-    } catch {
-      // ignore
-    }
-  }, [theme])
-
-  const toggleTheme = () => {
-    const next = theme === 'light' ? 'dark' : 'light'
-    if (document.startViewTransition) {
-      document.startViewTransition(() => {
-        setTheme(next)
-      })
-    } else {
-      setTheme(next)
-    }
-  }
-
-  // Path handlers
-  const handlePathsAdded = (newPaths) => {
-    setInputPaths((prev) => [...new Set([...prev, ...newPaths])])
-  }
-
-  const handleRemoveItem = (indexToRemove) => {
-    setInputPaths((prev) => prev.filter((_, idx) => idx !== indexToRemove))
-  }
-
-  const handleClear = () => {
-    setInputPaths([])
-    setResults(null)
-    setProgress(null)
-  }
-
-  const handleBrowseInputs = async () => {
-    const selected = await window.electronAPI.selectInputs()
-    if (selected && selected.length > 0) {
-      handlePathsAdded(selected)
-    }
-  }
-
-  const handleBrowseFolderInput = async () => {
-    const selected = await window.electronAPI.selectFolderInput()
-    if (selected && selected.length > 0) {
-      handlePathsAdded(selected)
-    }
-  }
-
-  const handleSelectOutputFolder = async () => {
-    const selected = await window.electronAPI.selectOutputFolder()
-    if (selected) setOutputDir(selected)
-  }
-
-  const handleSwitchMode = (mode) => {
-    if (mode === inputMode) return
-    setInputMode(mode)
-    setInputPaths([])
-    setResults(null)
-  }
 
   // Dimension Presets
   const applyPresetScale = (pct) => {
@@ -164,7 +89,8 @@ function App() {
       fit: fitMode,
       scalePercent: sendResize && scalePercent ? parseInt(scalePercent, 10) : undefined,
       preserveMetadata,
-      lossless
+      lossless,
+      accelMode
     }
   }, [
     activeTab,
@@ -177,43 +103,30 @@ function App() {
     fitMode,
     scalePercent,
     preserveMetadata,
-    lossless
+    lossless,
+    accelMode
   ])
 
-  // Optimize Execution
-  const handleOptimize = async () => {
-    if (inputPaths.length === 0) return
-
-    setIsProcessing(true)
-    setIsCancelling(false)
-    setResults(null)
-    setProgress(null)
-
-    const payload = {
-      inputPaths,
-      options: currentOptions
-    }
-
-    try {
-      const response = await window.electronAPI.optimizeImages(payload)
-      setResults(response)
-    } catch (error) {
-      console.error('Optimization failed:', error)
-    } finally {
-      setIsProcessing(false)
-      setIsCancelling(false)
-      setProgress(null)
-    }
-  }
-
-  const handleCancel = async () => {
-    setIsCancelling(true)
-    try {
-      await window.electronAPI.cancelOptimization()
-    } catch (err) {
-      console.error('Failed to cancel:', err)
-    }
-  }
+  // Optimization Hook
+  const {
+    isProcessing,
+    isCancelling,
+    results,
+    progress,
+    handleOptimize,
+    handleCancel,
+    handleClearResults
+  } = useOptimizer({
+    inputPaths,
+    currentOptions,
+    activeTab,
+    enableResizeInCompress,
+    width,
+    height,
+    scalePercent,
+    accelMode,
+    gpuInfo
+  })
 
   return (
     <ErrorBoundary>
@@ -225,11 +138,12 @@ function App() {
             <span>PixelSpace</span>
           </div>
 
-          <nav className="main-nav">
+          <nav className="main-nav" aria-label="Main Navigation">
             <button
               type="button"
               className={`nav-item ${activeTab === 'compress' ? 'active' : ''}`}
               onClick={() => setActiveTab('compress')}
+              aria-pressed={activeTab === 'compress'}
             >
               ⚡ Image Compress
             </button>
@@ -237,19 +151,25 @@ function App() {
               type="button"
               className={`nav-item ${activeTab === 'resize' ? 'active' : ''}`}
               onClick={() => setActiveTab('resize')}
+              aria-pressed={activeTab === 'resize'}
             >
               📐 Image Size Adjuster
             </button>
           </nav>
 
-          <button type="button" className="theme-toggle" onClick={toggleTheme}>
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={toggleTheme}
+            aria-label="Toggle dark and light theme"
+          >
             {theme === 'light' ? (
               <>
-                <img src={logomoon} alt="Dark Mode" className="theme-icon" /> Dark
+                <img src={logomoon} alt="" className="theme-icon" aria-hidden="true" /> Dark
               </>
             ) : (
               <>
-                <img src={logosun} alt="Light Mode" className="theme-icon" /> Light
+                <img src={logosun} alt="" className="theme-icon" aria-hidden="true" /> Light
               </>
             )}
           </button>
@@ -258,7 +178,7 @@ function App() {
         {/* --- HERO SECTION --- */}
         {activeTab === 'compress' ? (
           <header className="hero">
-            <p className="eyebrow">Local Engine • Parallel C++</p>
+            <p className="eyebrow">Local Engine • Parallel C++ &amp; GPU</p>
             <h1>Batch Image Optimizer</h1>
             <p className="hero-subtitle">
               Crush heavy images into modern WebP/AVIF formats at multi-core speeds right on your
@@ -302,12 +222,13 @@ function App() {
             <div className="panel-body-grid">
               {/* LEFT COLUMN: Input Mode Selector + DropZone + File List */}
               <div className="panel-body-left">
-                <div className="input-mode-toggle">
+                <div className="input-mode-toggle" role="group" aria-label="Input Mode">
                   <button
                     type="button"
                     className={`mode-btn ${inputMode === 'files' ? 'active' : ''}`}
                     onClick={() => handleSwitchMode('files')}
                     disabled={isProcessing}
+                    aria-pressed={inputMode === 'files'}
                   >
                     🖼 Drop Images
                   </button>
@@ -316,6 +237,7 @@ function App() {
                     className={`mode-btn ${inputMode === 'folder' ? 'active' : ''}`}
                     onClick={() => handleSwitchMode('folder')}
                     disabled={isProcessing}
+                    aria-pressed={inputMode === 'folder'}
                   >
                     📂 Select Folder
                   </button>
@@ -341,12 +263,12 @@ function App() {
                       <div className="file-list-header">
                         <span>Selected Items ({inputPaths.length})</span>
                       </div>
-                      <ul className="file-list">
+                      <ul className="file-list" aria-label="Selected image files list">
                         {inputPaths.map((path, index) => {
                           const baseName = path.split(/[/\\]/).pop()
                           return (
                             <li key={index} className="file-list-item">
-                              <span className="file-icon">
+                              <span className="file-icon" aria-hidden="true">
                                 {inputMode === 'folder' && index === 0 && !path.includes('.')
                                   ? '📂'
                                   : '🖼️'}
@@ -364,6 +286,7 @@ function App() {
                                   onClick={() => setPreviewPath(path)}
                                   title="Preview compression quality"
                                   disabled={isProcessing}
+                                  aria-label={`Preview quality check for ${baseName}`}
                                 >
                                   👁️ Preview
                                 </button>
@@ -373,6 +296,7 @@ function App() {
                                   onClick={() => handleRemoveItem(index)}
                                   title="Remove item"
                                   disabled={isProcessing}
+                                  aria-label={`Remove ${baseName}`}
                                 >
                                   ✕
                                 </button>
@@ -390,8 +314,8 @@ function App() {
               <div className="panel-body-right">
                 {/* 1. Output Location */}
                 <div className="control-group">
-                  <label>Output Location</label>
-                  <div className="output-location">
+                  <label htmlFor="output-location-field">Output Location</label>
+                  <div className="output-location" id="output-location-field">
                     <span className={`output-location-path ${outputDir ? 'has-value' : ''}`}>
                       {outputDir || 'Default — /optimized subfolder next to source'}
                     </span>
@@ -402,6 +326,7 @@ function App() {
                         onClick={() => setOutputDir('')}
                         disabled={isProcessing}
                         title="Reset to default"
+                        aria-label="Reset output directory to default"
                       >
                         ✕
                       </button>
@@ -417,10 +342,64 @@ function App() {
                   </div>
                 </div>
 
-                {/* 2. Format & Quality Controls */}
+                {/* 2. Hardware Acceleration Toggle */}
                 <div className="control-group">
-                  <label>Output Format</label>
+                  <div className="quality-row">
+                    <label>Hardware Acceleration</label>
+                    <span className={`accel-badge ${accelMode === 'cpu' ? 'cpu' : 'gpu'}`}>
+                      {accelMode === 'cpu'
+                        ? '💻 CPU (libvips)'
+                        : `⚡ GPU (${gpuInfo?.type || 'WebGL2'})`}
+                    </span>
+                  </div>
+                  <div
+                    className="accel-mode-toggle"
+                    role="group"
+                    aria-label="Hardware Acceleration Mode"
+                  >
+                    <button
+                      type="button"
+                      className={`accel-btn ${accelMode === 'auto' ? 'active' : ''}`}
+                      onClick={() => setAccelMode('auto')}
+                      disabled={isProcessing}
+                      title="Auto: Use GPU acceleration when resizing/filtering, CPU for bitstream compression"
+                      aria-pressed={accelMode === 'auto'}
+                    >
+                      ⚡ Auto
+                    </button>
+                    <button
+                      type="button"
+                      className={`accel-btn ${accelMode === 'gpu' ? 'active' : ''}`}
+                      onClick={() => setAccelMode('gpu')}
+                      disabled={isProcessing}
+                      title="Force GPU (WebGL2 / WebGPU) hardware pipeline"
+                      aria-pressed={accelMode === 'gpu'}
+                    >
+                      🎮 GPU
+                    </button>
+                    <button
+                      type="button"
+                      className={`accel-btn ${accelMode === 'cpu' ? 'active' : ''}`}
+                      onClick={() => setAccelMode('cpu')}
+                      disabled={isProcessing}
+                      title="Pure CPU: Parallel libvips C++ SIMD engine"
+                      aria-pressed={accelMode === 'cpu'}
+                    >
+                      💻 CPU
+                    </button>
+                  </div>
+                  {gpuInfo?.gpuName && (
+                    <div className="gpu-device-hint" title={gpuInfo.gpuName}>
+                      <span className="gpu-dot" aria-hidden="true" /> {gpuInfo.gpuName}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Format & Quality Controls */}
+                <div className="control-group">
+                  <label htmlFor="format-select">Output Format</label>
                   <select
+                    id="format-select"
                     value={format}
                     onChange={(e) => setFormat(e.target.value)}
                     disabled={isProcessing}
@@ -437,7 +416,7 @@ function App() {
                 {!(format === 'png' && lossless) && (
                   <div className="control-group">
                     <div className="quality-row">
-                      <label>Quality ({quality}%)</label>
+                      <label htmlFor="quality-slider">Quality ({quality}%)</label>
                       <span className="quality-hint">
                         {quality >= 85
                           ? 'High Fidelity'
@@ -447,12 +426,16 @@ function App() {
                       </span>
                     </div>
                     <input
+                      id="quality-slider"
                       type="range"
                       min="1"
                       max="100"
                       value={quality}
                       onChange={(e) => setQuality(e.target.value)}
                       disabled={isProcessing || (format === 'webp' && lossless)}
+                      aria-valuemin="1"
+                      aria-valuemax="100"
+                      aria-valuenow={quality}
                     />
                   </div>
                 )}
@@ -573,8 +556,9 @@ function App() {
 
                     <div className="dimensions-row">
                       <div className="control-group" style={{ flex: 1, marginBottom: 0 }}>
-                        <label>Width (px)</label>
+                        <label htmlFor="target-width">Width (px)</label>
                         <input
+                          id="target-width"
                           type="number"
                           placeholder="e.g. 1920"
                           value={width}
@@ -587,8 +571,9 @@ function App() {
                         />
                       </div>
                       <div className="control-group" style={{ flex: 1, marginBottom: 0 }}>
-                        <label>Height (px)</label>
+                        <label htmlFor="target-height">Height (px)</label>
                         <input
+                          id="target-height"
                           type="number"
                           placeholder="e.g. 1080"
                           value={height}
@@ -606,8 +591,9 @@ function App() {
                       className="control-group"
                       style={{ marginTop: 'var(--space-xs)', marginBottom: 0 }}
                     >
-                      <label>Aspect Ratio Fit Mode</label>
+                      <label htmlFor="fit-mode-select">Aspect Ratio Fit Mode</label>
                       <select
+                        id="fit-mode-select"
                         value={fitMode}
                         onChange={(e) => setFitMode(e.target.value)}
                         disabled={isProcessing}
@@ -636,7 +622,12 @@ function App() {
                     </button>
                   ) : (
                     <div className="processing-actions">
-                      <button type="button" className="button primary run-button is-busy" disabled>
+                      <button
+                        type="button"
+                        className="button primary run-button is-busy"
+                        disabled
+                        aria-busy="true"
+                      >
                         {progress
                           ? `Processing ${progress.current} / ${progress.total}...`
                           : 'Optimizing...'}
@@ -646,41 +637,27 @@ function App() {
                         className="button button-danger"
                         onClick={handleCancel}
                         disabled={isCancelling}
+                        aria-label="Cancel current optimization batch"
                       >
                         {isCancelling ? 'Cancelling...' : 'Cancel'}
                       </button>
                     </div>
                   )}
                 </div>
-
-                {/* Live Progress Bar Indicator */}
-                {isProcessing && progress && (
-                  <div className="progress-section">
-                    <div className="progress-bar-track">
-                      <div
-                        className="progress-bar-fill"
-                        style={{
-                          width: `${Math.round((progress.current / progress.total) * 100)}%`
-                        }}
-                      />
-                    </div>
-                    <div className="progress-info-row">
-                      <span>{Math.round((progress.current / progress.total) * 100)}% complete</span>
-                      <span>
-                        {progress.current} of {progress.total} images
-                      </span>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           </main>
 
-          {/* --- RESULTS PANEL --- */}
-          {results && <ResultsTable results={results} onClear={handleClear} />}
+          {/* Results Summary Section */}
+          <ResultsTable results={results} onClear={handleClearResults} />
         </div>
 
-        {/* --- PREVIEW MODAL --- */}
+        {/* Footer info and versions */}
+        <footer className="app-footer">
+          <Versions />
+        </footer>
+
+        {/* Modal for Quality Preview */}
         {previewPath && (
           <PreviewModal
             filePath={previewPath}
@@ -689,64 +666,43 @@ function App() {
           />
         )}
 
-        {/* --- AUTO-UPDATE BANNER --- */}
+        {/* Auto-updater Notification Toast */}
         {updateAvailable && !updateDismissed && (
-          <div className="update-banner">
+          <aside className="update-banner" role="alert" aria-live="polite">
             <div className="update-banner-head">
-              <span className="update-title">Update Available 🚀</span>
-              {!updateReady && !updateDownloading && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  onClick={() => setUpdateDismissed(true)}
-                  title="Dismiss"
-                >
-                  ✕
-                </button>
-              )}
+              <span className="update-title">🎉 Update Available!</span>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setUpdateDismissed(true)}
+                title="Dismiss"
+                aria-label="Dismiss update banner"
+              >
+                ✕
+              </button>
             </div>
-
-            <p className="update-desc">
-              {updateVersion
-                ? `v${updateVersion} is ready to download. `
-                : 'A new version is available. '}
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => window.electronAPI.openReleasesPage()}
-              >
-                {"What's new?"}
-              </button>
-            </p>
-
-            {updateReady ? (
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => window.electronAPI.restartApp()}
-              >
-                Restart &amp; Install
-              </button>
-            ) : updateDownloading ? (
-              <p className="update-subtext">Downloading update in the background...</p>
-            ) : (
-              <div className="update-btn-group">
-                <button
-                  type="button"
-                  className="button primary"
-                  onClick={() => {
-                    setUpdateDownloading(true)
-                    window.electronAPI.downloadUpdate()
-                  }}
-                >
+            <p className="update-desc">PixelSpace v{updateVersion} is ready to download.</p>
+            <div className="update-btn-group">
+              {!updateReady && !updateDownloading && (
+                <button type="button" className="button primary" onClick={startDownload}>
                   Download Update
                 </button>
-                <button type="button" className="button" onClick={() => setUpdateDismissed(true)}>
-                  Later
+              )}
+              {updateDownloading && (
+                <button type="button" className="button primary" disabled>
+                  Downloading...
                 </button>
-              </div>
-            )}
-          </div>
+              )}
+              {updateReady && (
+                <button type="button" className="button primary" onClick={restartApp}>
+                  Restart &amp; Install
+                </button>
+              )}
+              <button type="button" className="link-btn" onClick={openReleases}>
+                View Release Notes
+              </button>
+            </div>
+          </aside>
         )}
       </div>
     </ErrorBoundary>

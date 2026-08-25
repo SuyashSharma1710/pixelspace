@@ -9,6 +9,12 @@ const api = {
   cancelOptimization: () => ipcRenderer.invoke('optimizer:cancel'),
   getPreview: (payload) => ipcRenderer.invoke('optimizer:get-preview', payload),
   getVersions: () => ipcRenderer.invoke('optimizer:get-versions'),
+  getGpuInfo: () => ipcRenderer.invoke('optimizer:get-gpu-info'),
+  readFileBuffer: (filePath) => ipcRenderer.invoke('optimizer:read-file-buffer', filePath),
+  optimizeRawImage: (payload) => ipcRenderer.invoke('optimizer:optimize-raw-image', payload),
+  setProgressBar: (progressValue) =>
+    ipcRenderer.invoke('optimizer:set-progress-bar', progressValue),
+  showNotification: (payload) => ipcRenderer.invoke('optimizer:show-notification', payload),
 
   onProgress: (callback) => {
     ipcRenderer.on('optimizer:progress', (_, data) => callback(data))

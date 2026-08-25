@@ -1,7 +1,7 @@
-import { app, shell, BrowserWindow, ipcMain, dialog } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, Notification } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { join, parse, resolve, extname } from 'path'
-import { access, mkdir, readdir, stat, readFile } from 'fs/promises'
+import { access, mkdir, readdir, stat, readFile, rename, unlink } from 'fs/promises'
 import sharp from 'sharp'
 import decodeHeic from 'heic-decode'
 import icon from '../../resources/icon.png?asset'
@@ -136,6 +136,8 @@ function sanitizeOptions(options) {
 
   const preserveMetadata = Boolean(options?.preserveMetadata)
   const lossless = Boolean(options?.lossless)
+  const accelMode =
+    options?.accelMode === 'gpu' || options?.accelMode === 'cpu' ? options.accelMode : 'auto'
 
   return {
     quality,
@@ -146,7 +148,8 @@ function sanitizeOptions(options) {
     fit,
     scalePercent,
     preserveMetadata,
-    lossless
+    lossless,
+    accelMode
   }
 }
 
@@ -248,6 +251,26 @@ async function collectImageInputs(inputPaths) {
   return images
 }
 
+async function writePipelineAtomic(pipeline, finalOutputPath) {
+  const tempPath = `${finalOutputPath}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  try {
+    await pipeline.toFile(tempPath)
+    const tempStats = await stat(tempPath)
+    if (tempStats.size === 0) {
+      throw new Error('Encoded image resulted in 0 bytes')
+    }
+    await rename(tempPath, finalOutputPath)
+    return tempStats
+  } catch (error) {
+    try {
+      await unlink(tempPath)
+    } catch {
+      // ignore temp cleanup error
+    }
+    throw error
+  }
+}
+
 async function optimizeImage(sourcePath, options) {
   const outputFormat = resolveOutputFormat(sourcePath, options.format)
   if (!outputFormat) throw new Error('Could not determine output format for this file.')
@@ -281,16 +304,19 @@ async function optimizeImage(sourcePath, options) {
 
   if (options.preserveMetadata && !HEIC_EXTENSIONS.has(extname(sourcePath).toLowerCase())) {
     try {
-      pipeline = pipeline.withMetadata()
+      pipeline = pipeline.withMetadata({ icc: 'srgb' })
     } catch {
-      // ignore
+      try {
+        pipeline = pipeline.withMetadata()
+      } catch {
+        // ignore
+      }
     }
   }
 
   pipeline = applyOutputFormat(pipeline, outputFormat, options.quality, options.lossless)
-  await pipeline.toFile(outputPath)
+  const optimizedStats = await writePipelineAtomic(pipeline, outputPath)
 
-  const optimizedStats = await stat(outputPath)
   const savedBytes = sourceStats.size - optimizedStats.size
   const savingsPercent =
     sourceStats.size > 0 ? Number(((savedBytes / sourceStats.size) * 100).toFixed(2)) : 0
@@ -303,7 +329,51 @@ async function optimizeImage(sourcePath, options) {
     optimizedBytes: optimizedStats.size,
     savedBytes,
     savingsPercent,
-    outputFormat: outputExtension
+    outputFormat: outputExtension,
+    engine: 'cpu'
+  }
+}
+
+async function optimizeRawImage(payload) {
+  const { sourcePath, rawBuffer, width, height, channels = 4, options } = payload
+  const sanitized = sanitizeOptions(options)
+  const outputFormat = resolveOutputFormat(sourcePath, sanitized.format)
+  if (!outputFormat) throw new Error('Could not determine output format for this file.')
+
+  const sourceStats = await stat(sourcePath)
+  const outputDirectory = getOutputDirectory(sourcePath, sanitized.outputDir)
+  const outputExtension = toOutputExtension(outputFormat)
+  const sourceName = parse(sourcePath).name
+
+  await mkdir(outputDirectory, { recursive: true })
+  const outputPath = await getUniqueOutputPath(outputDirectory, sourceName, outputExtension)
+
+  const buffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer)
+  let pipeline = sharp(buffer, {
+    raw: {
+      width: parseInt(width, 10),
+      height: parseInt(height, 10),
+      channels: parseInt(channels, 10) || 4
+    }
+  })
+
+  pipeline = applyOutputFormat(pipeline, outputFormat, sanitized.quality, sanitized.lossless)
+  const optimizedStats = await writePipelineAtomic(pipeline, outputPath)
+
+  const savedBytes = sourceStats.size - optimizedStats.size
+  const savingsPercent =
+    sourceStats.size > 0 ? Number(((savedBytes / sourceStats.size) * 100).toFixed(2)) : 0
+
+  return {
+    status: 'success',
+    inputPath: sourcePath,
+    outputPath,
+    originalBytes: sourceStats.size,
+    optimizedBytes: optimizedStats.size,
+    savedBytes,
+    savingsPercent,
+    outputFormat: outputExtension,
+    engine: 'gpu'
   }
 }
 
@@ -428,6 +498,53 @@ app.whenReady().then(() => {
     }
   })
 
+  ipcMain.handle('optimizer:get-gpu-info', async () => {
+    try {
+      const featureStatus = app.getGPUFeatureStatus()
+      const basicInfo = await app.getGPUInfo('basic')
+      return {
+        featureStatus,
+        basicInfo
+      }
+    } catch {
+      return {
+        featureStatus: {},
+        basicInfo: {}
+      }
+    }
+  })
+
+  ipcMain.handle('optimizer:read-file-buffer', async (_event, filePath) => {
+    if (!filePath || !(await pathExists(filePath))) {
+      throw new Error('File not found')
+    }
+    const buf = await readFile(filePath)
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+  })
+
+  ipcMain.handle('optimizer:optimize-raw-image', async (_event, payload) => {
+    return await optimizeRawImage(payload)
+  })
+
+  ipcMain.handle('optimizer:set-progress-bar', (_event, progressValue) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setProgressBar(typeof progressValue === 'number' ? progressValue : -1)
+    }
+    return true
+  })
+
+  ipcMain.handle('optimizer:show-notification', (_event, payload = {}) => {
+    const { title = 'PixelSpace', body = '' } = payload
+    try {
+      if (Notification.isSupported()) {
+        new Notification({ title, body, icon }).show()
+      }
+    } catch {
+      // ignore
+    }
+    return true
+  })
+
   ipcMain.handle('optimizer:get-preview', async (_event, payload = {}) => {
     const { sourcePath, options = {} } = payload
     if (!sourcePath || !(await pathExists(sourcePath))) {
@@ -544,6 +661,10 @@ app.whenReady().then(() => {
     let currentIndex = 0
     let completedCount = 0
 
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setProgressBar(0)
+    }
+
     async function processWorker() {
       while (currentIndex < imagePaths.length) {
         if (isOptimizationCancelled) break
@@ -563,6 +684,9 @@ app.whenReady().then(() => {
         }
 
         completedCount++
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setProgressBar(completedCount / imagePaths.length)
+        }
         _event.sender.send('optimizer:progress', {
           current: completedCount,
           total: imagePaths.length,
@@ -573,6 +697,10 @@ app.whenReady().then(() => {
 
     const workers = Array.from({ length: concurrency }, () => processWorker())
     await Promise.all(workers)
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setProgressBar(-1)
+    }
 
     const successCount = results.filter((result) => result.status === 'success').length
     const failureCount = results.length - successCount

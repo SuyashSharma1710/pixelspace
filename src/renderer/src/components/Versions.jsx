@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
+import { detectGpuCapabilities } from '../utils/gpuProcessor'
 
 function Versions() {
   const [versions, setVersions] = useState(null)
+  const [gpu, setGpu] = useState(null)
 
   useEffect(() => {
     if (window.electronAPI?.getVersions) {
@@ -10,6 +12,9 @@ function Versions() {
         .then((v) => setVersions(v))
         .catch(() => {})
     }
+    detectGpuCapabilities()
+      .then((g) => setGpu(g))
+      .catch(() => {})
   }, [])
 
   if (!versions) return null
@@ -20,6 +25,11 @@ function Versions() {
       <li className="chrome-version">Chromium v{versions.chrome}</li>
       <li className="node-version">Node v{versions.node}</li>
       {versions.sharp && <li className="sharp-version">libvips v{versions.sharp}</li>}
+      {gpu?.gpuName && (
+        <li className="gpu-version" title={`Hardware Acceleration: ${gpu.type} (${gpu.gpuName})`}>
+          ⚡ {gpu.type}: {gpu.gpuName}
+        </li>
+      )}
     </ul>
   )
 }

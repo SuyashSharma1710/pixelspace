@@ -1602,3 +1602,97 @@ input[type='range'] {
   gap: var(--space-xs);
   margin-top: var(--space-xs);
 }
+
+/* --- HARDWARE ACCELERATION CONTROLS --- */
+.accel-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.accel-badge.gpu {
+  background: rgba(99, 102, 241, 0.12);
+  color: var(--primary-color);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+}
+
+.accel-badge.cpu {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--text-muted);
+  border: 1px solid var(--panel-border);
+}
+
+.accel-mode-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  background: var(--input-bg);
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--panel-border);
+  margin-top: 6px;
+}
+
+.accel-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-sm) - 2px);
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: var(--transition-base);
+}
+
+.accel-btn:hover:enabled {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.accel-btn.active {
+  background: var(--panel-bg);
+  color: var(--text-main);
+  font-weight: 600;
+  border-color: var(--panel-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+[data-theme='dark'] .accel-btn.active {
+  background: #202024;
+  border-color: #323238;
+}
+
+.gpu-device-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpu-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.6);
+  flex-shrink: 0;
+}
+
+.gpu-version {
+  color: var(--primary-color) !important;
+}

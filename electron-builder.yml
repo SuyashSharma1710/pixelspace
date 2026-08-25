@@ -10,6 +10,37 @@ files:
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
 asarUnpack:
   - resources/**
+fileAssociations:
+  - ext:
+      - jpg
+      - jpeg
+    name: JPEG Image
+    role: Editor
+    mimeType: image/jpeg
+  - ext: png
+    name: PNG Image
+    role: Editor
+    mimeType: image/png
+  - ext: webp
+    name: WebP Image
+    role: Editor
+    mimeType: image/webp
+  - ext: avif
+    name: AVIF Image
+    role: Editor
+    mimeType: image/avif
+  - ext:
+      - heic
+      - heif
+    name: High Efficiency Image
+    role: Editor
+    mimeType: image/heic
+  - ext:
+      - tif
+      - tiff
+    name: TIFF Image
+    role: Editor
+    mimeType: image/tiff
 win:
   executableName: PixelSpace
   icon: build/icon.ico
